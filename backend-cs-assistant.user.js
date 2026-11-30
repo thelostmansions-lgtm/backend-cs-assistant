@@ -333,40 +333,10 @@ function formatBackendDateTime(value) {
          }
 
          // ---------- PINDAHKAN TAMPILAN STATUS MEMBER KE PERSONAL VIEW ----------
-         // Status dibaca dari Member Filter, lalu dicocokkan berdasarkan nama
+         // Status live dibaca dari DOM SaleSmartly yang tersedia, lalu dicocokkan berdasarkan nama
          // dan ditampilkan di samping nama pada daftar Personal View.
          // Elemen asli Salesmartly tidak dipindahkan agar fungsi filter tetap aman.
-         const memberStatusCache = new Map();
-         const MEMBER_STATUS_STORAGE_KEY = 'csReplyAssistantMemberStatusCache_v2';
-
-         // Muat cache persisten agar indikator tetap muncul setelah halaman di-refresh.
-         async function loadSavedMemberStatuses() {
-             try {
-                 const saved = await GM_getValue(MEMBER_STATUS_STORAGE_KEY, []);
-                 if (!Array.isArray(saved)) return 0;
-
-                 memberStatusCache.clear();
-                 saved.forEach(entry => {
-                     if (!Array.isArray(entry) || entry.length < 2) return;
-                     const [name, status] = entry;
-                     if (!name || !status || !['online', 'offline', 'busy'].includes(status.type)) return;
-                     memberStatusCache.set(name, status);
-                 });
-                 return memberStatusCache.size;
-             } catch (error) {
-                 console.warn('Gagal memuat cache status agen:', error);
-                 return 0;
-             }
-         }
-
-         // Simpan cache status ke penyimpanan Tampermonkey agar bertahan setelah refresh.
-         async function saveMemberStatuses() {
-             try {
-                 await GM_setValue(MEMBER_STATUS_STORAGE_KEY, Array.from(memberStatusCache.entries()));
-             } catch (error) {
-                 console.warn('Gagal menyimpan cache status agen:', error);
-             }
-         }
+         const currentMemberStatuses = new Map();
 
          // Samakan format nama dari sumber status dan area tujuan agar pencocokan konsisten.
          function normalizeStatusMemberName(value) {
@@ -378,7 +348,7 @@ function formatBackendDateTime(value) {
                  .toLocaleLowerCase();
          }
 
-         function captureMemberStatuses(root = document, targetCache = memberStatusCache) {
+         function captureMemberStatuses(root = document, targetMap = currentMemberStatuses) {
              // SaleSmartly menampilkan anggota dan grup pada struktur DOM yang berbeda.
              // Status busy sering berada di daftar grup, bukan daftar anggota aktif.
              const rows = root.querySelectorAll([
@@ -420,7 +390,7 @@ function formatBackendDateTime(value) {
                  }
 
                  if (!statusType) return;
-                 targetCache.set(memberName, {
+                 targetMap.set(memberName, {
                      key: `${iconClass}|${statusType}`,
                      type: statusType
                  });
@@ -431,51 +401,17 @@ function formatBackendDateTime(value) {
 
          const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-         // Baca semua status yang sudah dirender, lalu gulir scroller bila daftar memakai virtual scroll.
-         async function captureAllMemberStatuses() {
+         // Ambil snapshot langsung dari DOM yang sedang tersedia. Tidak membaca atau menyimpan cache.
+         function captureCurrentMemberStatuses() {
              const source = getMemberStatusSourceRoot();
-             if (!source) throw new Error('Sumber .arco-tabs-content-list belum tersedia.');
+             const latestStatuses = new Map();
 
-             const collected = new Map();
-             // Ambil status dari kedua tab: daftar Member dan daftar Group.
-             captureMemberStatuses(source, collected);
+             if (source) captureMemberStatuses(source, latestStatuses);
 
-             // Gulir daftar virtual anggota sampai seluruh item ter-render.
-             // Daftar Group dibaca langsung dari DOM pada source yang sama.
-             const scrollers = Array.from(source.querySelectorAll(
-                 '.vue-recycle-scroller.member-wrap__content__list, .vue-recycle-scroller'
-             ));
-             for (const scroller of [...new Set(scrollers)]) {
-                 const originalScrollTop = scroller.scrollTop;
-                 const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-                 const step = Math.max(100, Math.floor((scroller.clientHeight || 300) * 0.65));
-                 try {
-                     if (maxScroll > 0) {
-                         for (let position = 0; position <= maxScroll; position += step) {
-                             scroller.scrollTop = Math.min(position, maxScroll);
-                             scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-                             await delay(220);
-                             captureMemberStatuses(source, collected);
-                         }
-                         scroller.scrollTop = maxScroll;
-                         scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-                         await delay(300);
-                         captureMemberStatuses(source, collected);
-                     }
-                 } finally {
-                     scroller.scrollTop = originalScrollTop;
-                     scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-                 }
-             }
-
-             if (!collected.size) {
-                 throw new Error('Data status agen tidak ditemukan pada daftar anggota/grup.');
-             }
-
-             memberStatusCache.clear();
-             collected.forEach((value, key) => memberStatusCache.set(key, value));
-             await saveMemberStatuses();
-             return collected.size;
+             currentMemberStatuses.clear();
+             latestStatuses.forEach((value, key) => currentMemberStatuses.set(key, value));
+             refreshMemberStatuses();
+             return latestStatuses.size;
          }
 
          function updatePersonalViewStatuses() {
@@ -488,24 +424,24 @@ function formatBackendDateTime(value) {
                  if (!nameElement) return;
 
                  const memberName = normalizeStatusMemberName(nameElement.getAttribute('title') || nameElement.textContent);
-                 const savedStatus = memberStatusCache.get(memberName);
+                 const liveStatus = currentMemberStatuses.get(memberName);
                  const currentStatus = left.querySelector('.cs-view-member-status');
 
-                 if (!savedStatus) {
+                 if (!liveStatus) {
                      if (currentStatus) currentStatus.remove();
                      return;
                  }
 
-                 if (currentStatus?.dataset.statusKey === savedStatus.key) return;
+                 if (currentStatus?.dataset.statusKey === liveStatus.key) return;
                  if (currentStatus) currentStatus.remove();
 
                  const statusDot = document.createElement('span');
                  statusDot.className = 'cs-view-member-status';
-                 statusDot.dataset.statusKey = savedStatus.key;
-                 statusDot.setAttribute('aria-label', savedStatus.type);
-                 statusDot.title = savedStatus.type === 'online'
+                 statusDot.dataset.statusKey = liveStatus.key;
+                 statusDot.setAttribute('aria-label', liveStatus.type);
+                 statusDot.title = liveStatus.type === 'online'
                      ? 'Online'
-                     : savedStatus.type === 'offline'
+                     : liveStatus.type === 'offline'
                          ? 'Offline'
                          : 'Busy';
                  statusDot.style.setProperty('display', 'inline-block');
@@ -516,9 +452,9 @@ function formatBackendDateTime(value) {
                  statusDot.style.setProperty('margin-left', '6px');
                  statusDot.style.setProperty('vertical-align', 'middle');
                  statusDot.style.setProperty('background-color',
-                     savedStatus.type === 'online'
+                     liveStatus.type === 'online'
                          ? '#22c55e'
-                         : savedStatus.type === 'offline'
+                         : liveStatus.type === 'offline'
                              ? '#9ca3af'
                              : '#f59e0b'
                  );
@@ -532,26 +468,26 @@ function formatBackendDateTime(value) {
              if (!nameElement) return;
 
              const memberName = normalizeStatusMemberName(nameElement.getAttribute('title') || nameElement.textContent);
-             const savedStatus = memberStatusCache.get(memberName);
+             const liveStatus = currentMemberStatuses.get(memberName);
              const currentStatus = nameElement.parentElement?.querySelector(
                  '.cs-header-member-status'
              );
 
-             if (!savedStatus) {
+             if (!liveStatus) {
                  if (currentStatus) currentStatus.remove();
                  return;
              }
 
-             if (currentStatus?.dataset.statusKey === savedStatus.key) return;
+             if (currentStatus?.dataset.statusKey === liveStatus.key) return;
              if (currentStatus) currentStatus.remove();
 
              const statusDot = document.createElement('span');
              statusDot.className = 'cs-header-member-status';
-             statusDot.dataset.statusKey = savedStatus.key;
-             statusDot.setAttribute('aria-label', savedStatus.type);
-             statusDot.title = savedStatus.type === 'online'
+             statusDot.dataset.statusKey = liveStatus.key;
+             statusDot.setAttribute('aria-label', liveStatus.type);
+             statusDot.title = liveStatus.type === 'online'
                  ? 'Online'
-                 : savedStatus.type === 'offline'
+                 : liveStatus.type === 'offline'
                      ? 'Offline'
                      : 'Busy';
              statusDot.style.setProperty('display', 'inline-block');
@@ -562,9 +498,9 @@ function formatBackendDateTime(value) {
              statusDot.style.setProperty('margin-left', '6px');
              statusDot.style.setProperty('vertical-align', 'middle');
              statusDot.style.setProperty('background-color',
-                 savedStatus.type === 'online'
+                 liveStatus.type === 'online'
                      ? '#22c55e'
-                     : savedStatus.type === 'offline'
+                     : liveStatus.type === 'offline'
                          ? '#9ca3af'
                          : '#f59e0b'
              );
@@ -580,154 +516,21 @@ function formatBackendDateTime(value) {
              ).forEach(updateHeaderNameStatus);
          }
 
-         // Setelah refresh, tunggu sampai tombol Member Filter benar-benar tersedia.
-         // SaleSmartly merender halaman secara bertahap, jadi jangan hanya mencoba sekali.
-         let autoStatusCaptureStarted = false;
-
-         // Struktur Member Filter pada SaleSmartly berada di tab content,
-         // bukan pada popup dengan class .member-select.
-         function getVisibleMemberFilterPopup() {
-             const popup = document.querySelector(
-                 '.arco-trigger-content.arco-popover-popup-content.member-select'
-             );
-             if (!popup || popup.getClientRects().length === 0) return null;
-             return popup;
-         }
-
-         // Source status terbaru: .arco-tabs-content-list berisi tab Member dan Group.
+         // Cari sumber status di seluruh DOM aplikasi, bukan hanya di panel Member Filter.
+         // Ini memungkinkan pembacaan dari elemen yang sudah dirender/dipertahankan SaleSmartly
+         // di area lain ketika panel filter sedang tertutup. Tidak ada klik atau pembukaan panel.
          function getMemberStatusSourceRoot() {
-             const popup = getVisibleMemberFilterPopup();
-             return popup?.querySelector('.arco-tabs-content-list')
-                 || document.querySelector('.arco-tabs-content-list');
+             return document;
          }
 
-         function getVisibleMemberFilterWrap() {
-             const source = getMemberStatusSourceRoot();
-             if (!source) return null;
-             const activePane = source.querySelector(
-                 '.arco-tabs-content-item-active .member-wrap'
-             );
-             return activePane || source.querySelector('.member-wrap');
-         }
-
-         function isMemberFilterPopupOpen() {
-             return !!getVisibleMemberFilterPopup();
-         }
-
-         function waitForElement(selector, timeoutMs = 20000) {
-             return new Promise(resolve => {
-                 const existing = document.querySelector(selector);
-                 if (existing) {
-                     resolve(existing);
-                     return;
-                 }
-
-                 const observer = new MutationObserver(() => {
-                     const element = document.querySelector(selector);
-                     if (element) {
-                         observer.disconnect();
-                         clearTimeout(timer);
-                         resolve(element);
-                     }
-                 });
-
-                 observer.observe(document.documentElement, {
-                     childList: true,
-                     subtree: true
-                 });
-
-                 const timer = setTimeout(() => {
-                     observer.disconnect();
-                     resolve(null);
-                 }, timeoutMs);
-             });
-         }
-
-         function waitForMemberFilterRows(timeoutMs = 15000) {
-             return new Promise(resolve => {
-                 const startedAt = Date.now();
-                 const timer = setInterval(() => {
-                     const memberWrap = getVisibleMemberFilterWrap();
-                     const source = getMemberStatusSourceRoot();
-                     const rows = source?.querySelectorAll(
-                         '.member-wrap__content__list__item .online-status, .group-wrap__collapse__content__item .online-status'
-                     );
-
-                     if (memberWrap && rows?.length) {
-                         clearInterval(timer);
-                         resolve(true);
-                         return;
-                     }
-
-                     if (Date.now() - startedAt >= timeoutMs) {
-                         clearInterval(timer);
-                         resolve(false);
-                     }
-                 }, 250);
-             });
-         }
-
-         async function autoCaptureMemberStatuses() {
-             if (autoStatusCaptureStarted) return;
-             autoStatusCaptureStarted = true;
-
-             // Jika cache sudah tersedia, tampilkan langsung tanpa membuka Member Filter.
-             const cachedCount = await loadSavedMemberStatuses();
-             if (cachedCount > 0) {
+         // Perbarui dari snapshot DOM terbaru; jika sumber tidak tersedia, hapus indikator lama.
+         function syncLiveMemberStatuses() {
+             try {
+                 captureCurrentMemberStatuses();
+             } catch (error) {
+                 console.warn('Gagal membaca status live SaleSmartly:', error);
+                 currentMemberStatuses.clear();
                  refreshMemberStatuses();
-                 return;
-             }
-
-             // Hanya pengambilan pertama (saat belum ada cache) yang membuka Member Filter.
-             // Coba terus sampai komponen SaleSmartly selesai dirender.
-             while (true) {
-                 const filterButton = await waitForElement(
-                     '.session-list__filter__header__icon__item:has(svg.icon-filter)',
-                     20000
-                 );
-
-                 if (!filterButton) {
-                     await new Promise(resolve => setTimeout(resolve, 2000));
-                     continue;
-                 }
-
-                 const popupWasAlreadyOpen = isMemberFilterPopupOpen();
-                 let openedByScript = false;
-
-                 if (!popupWasAlreadyOpen) {
-                     filterButton.click();
-                     openedByScript = true;
-                 }
-
-                 const rowsReady = await waitForMemberFilterRows(15000);
-                 if (rowsReady) {
-                     try {
-                         await captureAllMemberStatuses();
-                     } finally {
-                         if (openedByScript && isMemberFilterPopupOpen()) {
-                             document.querySelector(
-                                 '.session-list__filter__header__icon__item:has(svg.icon-filter)'
-                             )?.click();
-                         }
-                     }
-
-                     // Personal View bisa muncul belakangan setelah data status tersimpan.
-                     await waitForElement('.view-list-section__item__left__name', 10000);
-                     updatePersonalViewStatuses();
-                     document.querySelectorAll(
-                         '.session-list__filter__header__title__name'
-                     ).forEach(updateHeaderNameStatus);
-                     break;
-                 }
-
-                 if (openedByScript && isMemberFilterPopupOpen()) {
-                     document.querySelector(
-                         '.session-list__filter__header__icon__item:has(svg.icon-filter)'
-                     )?.click();
-                 }
-
-                 // Jika popup gagal memuat data, ulangi lagi tanpa meminta refresh.
-                 await new Promise(resolve => setTimeout(resolve, 2500));
              }
          }
 
@@ -817,8 +620,8 @@ function formatBackendDateTime(value) {
              });
          }
 
-         refreshMemberStatuses();
-         autoCaptureMemberStatuses();
+         syncLiveMemberStatuses();
+         setInterval(syncLiveMemberStatuses, 1000);
          addMemberCopyButton();
          addMemberIdClickCopy();
 
