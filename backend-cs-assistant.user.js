@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         backend-cs-assistant.user
 // @namespace    cs.reply.assistant
-// @version      1.1.0
+// @version      1.1.1
 // @description  Siapkan pesan verifikasi dari data backend ke Salesmartly
 // @updateURL    https://raw.githubusercontent.com/thelostmansions-lgtm/backend-cs-assistant/main/backend-cs-assistant.user.js
 // @downloadURL  https://raw.githubusercontent.com/thelostmansions-lgtm/backend-cs-assistant/main/backend-cs-assistant.user.js
@@ -12,6 +12,7 @@
 // @match        *https://rk789_pxsu3s.indback666.com/*
 // @match        *https://222i_pymi3s.indback666.com/*
 // @match        *https://rszz_dkxs5s.indback666.com/*
+// @match        *https://v886_jnc2ms.indback666.com/*
 // @match        *https://app.salesmartly.com/*
 // @match        *https://app.salesmartly.cc/*
 // @match        *https://app.salesmartly.vip/*
