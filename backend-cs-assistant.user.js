@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         backend-cs-assistant.user
 // @namespace    cs.reply.assistant
-// @version      1.1.2
-// @description  Siapkan pesan verifikasi dari data backend ke Salesmartly
+// @version      1.1.3
+// @description  Siapkan pesan verifikasi; statistik mengirim ID acak dan versi ke Cloudflare
 // @updateURL    https://raw.githubusercontent.com/thelostmansions-lgtm/backend-cs-assistant/main/backend-cs-assistant.user.js
 // @downloadURL  https://raw.githubusercontent.com/thelostmansions-lgtm/backend-cs-assistant/main/backend-cs-assistant.user.js
 // @match        *https://rp6_pxme3s.indback666.com/*
@@ -24,6 +24,67 @@
 
  (function () {
      'use strict';
+
+     // Transparansi: hanya ID instalasi acak dan versi script yang dikirim ke Cloudflare.
+     // Tidak mengirim nama pengguna, data backend, percakapan, atau isi pesan.
+     const USAGE_ENDPOINT = 'https://cs-reply-assistant-counter.my-counter.workers.dev/register';
+     const USAGE_ID_KEY = 'craUsageInstallationId';
+     const USAGE_LAST_SENT_KEY = 'craUsageLastSentAt';
+     const USAGE_LAST_VERSION_KEY = 'craUsageLastSentVersion';
+     const USAGE_INTERVAL_MS = 12 * 60 * 60 * 1000;
+     const USAGE_VERSION = typeof GM_info !== 'undefined' && GM_info.script?.version
+         ? GM_info.script.version
+         : '1.1.3';
+     let usageRequestInFlight = false;
+
+     function createUsageInstallationId() {
+         if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+             return window.crypto.randomUUID();
+         }
+         return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+             const random = Math.floor(Math.random() * 16);
+             return (char === 'x' ? random : (random & 0x3) | 0x8).toString(16);
+         });
+     }
+
+     async function registerUsage() {
+         if (usageRequestInFlight) return;
+         usageRequestInFlight = true;
+         try {
+             let installationId = await GM_getValue(USAGE_ID_KEY, '');
+             if (!/^[a-f0-9-]{36}$/i.test(String(installationId))) {
+                 installationId = createUsageInstallationId();
+                 await GM_setValue(USAGE_ID_KEY, installationId);
+             }
+
+             const lastSentAt = Number(await GM_getValue(USAGE_LAST_SENT_KEY, 0)) || 0;
+             const lastSentVersion = String(await GM_getValue(USAGE_LAST_VERSION_KEY, ''));
+             const versionChanged = lastSentVersion !== USAGE_VERSION;
+             if (!versionChanged && Date.now() - lastSentAt < USAGE_INTERVAL_MS) return;
+
+             const response = await fetch(USAGE_ENDPOINT, {
+                 method: 'POST',
+                 mode: 'cors',
+                 credentials: 'omit',
+                 cache: 'no-store',
+                 headers: { 'Content-Type': 'application/json' },
+                 body: JSON.stringify({ installationId, version: USAGE_VERSION })
+             });
+             if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+             await GM_setValue(USAGE_LAST_SENT_KEY, Date.now());
+             await GM_setValue(USAGE_LAST_VERSION_KEY, USAGE_VERSION);
+         } catch (error) {
+             console.warn('[CS Reply Assistant] Statistik Cloudflare gagal dikirim:', error);
+         } finally {
+             usageRequestInFlight = false;
+         }
+     }
+
+     // Laporkan segera saat script berjalan, coba lagi tiap 15 menit jika gagal,
+     // dan kirim heartbeat paling sering setiap 12 jam per instalasi.
+     void registerUsage();
+     setInterval(registerUsage, 15 * 60 * 1000);
 
      const KEY = 'csReplyAssistantPendingMessage';
      const SALES_URLS = [
