@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         backend-cs-assistant.user
 // @namespace    cs.reply.assistant
-// @version      1.1.3
-// @description  Siapkan pesan verifikasi; statistik mengirim ID acak dan versi ke Cloudflare
+// @version      1.1.4
+// @description  Siapkan pesan verifikasi; statistik mengirim ID acak, versi, dan zona waktu perangkat ke Cloudflare
 // @updateURL    https://raw.githubusercontent.com/thelostmansions-lgtm/backend-cs-assistant/main/backend-cs-assistant.user.js
 // @downloadURL  https://raw.githubusercontent.com/thelostmansions-lgtm/backend-cs-assistant/main/backend-cs-assistant.user.js
 // @match        *https://rp6_pxme3s.indback666.com/*
@@ -25,16 +25,17 @@
  (function () {
      'use strict';
 
-     // Transparansi: hanya ID instalasi acak dan versi script yang dikirim ke Cloudflare.
+     // Pemberitahuan: ID instalasi acak, versi script, dan zona waktu perangkat dikirim untuk statistik.
      // Tidak mengirim nama pengguna, data backend, percakapan, atau isi pesan.
      const USAGE_ENDPOINT = 'https://cs-reply-assistant-counter.my-counter.workers.dev/register';
      const USAGE_ID_KEY = 'craUsageInstallationId';
      const USAGE_LAST_SENT_KEY = 'craUsageLastSentAt';
      const USAGE_LAST_VERSION_KEY = 'craUsageLastSentVersion';
+     const USAGE_CONSENT_KEY = 'craUsageStatsConsent';
      const USAGE_INTERVAL_MS = 12 * 60 * 60 * 1000;
      const USAGE_VERSION = typeof GM_info !== 'undefined' && GM_info.script?.version
          ? GM_info.script.version
-         : '1.1.3';
+         : '1.1.4';
      let usageRequestInFlight = false;
 
      function createUsageInstallationId() {
@@ -51,6 +52,13 @@
          if (usageRequestInFlight) return;
          usageRequestInFlight = true;
          try {
+             const consent = await GM_getValue(USAGE_CONSENT_KEY, null);
+             if (consent === false) return;
+             if (consent !== true) {
+                 const accepted = window.confirm('Statistik penggunaan: ID acak, versi script, dan zona waktu perangkat dikirim ke server statistik. Setuju mengirim data ini?');
+                 await GM_setValue(USAGE_CONSENT_KEY, accepted);
+                 if (!accepted) return;
+             }
              let installationId = await GM_getValue(USAGE_ID_KEY, '');
              if (!/^[a-f0-9-]{36}$/i.test(String(installationId))) {
                  installationId = createUsageInstallationId();
@@ -68,7 +76,7 @@
                  credentials: 'omit',
                  cache: 'no-store',
                  headers: { 'Content-Type': 'application/json' },
-                 body: JSON.stringify({ installationId, version: USAGE_VERSION })
+                 body: JSON.stringify({ installationId, version: USAGE_VERSION, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "" })
              });
              if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
